@@ -39,6 +39,19 @@ def test_conversations_are_remembered_per_group_and_given_back(groups: Path) -> 
     assert cm.summary("craft_group_a", groups)["lines"] == 2
 
 
+def test_markup_like_speak_tags_is_never_remembered(groups: Path) -> None:
+    """Tags the model wraps replies in are dropped, so they never go back to it and get copied."""
+    cm.add_line("craft_group_a", groups, "assistant", "<speak>I am listening!</speak>")
+    cm.add_line("craft_group_a", groups, "assistant", "<speak></speak>")
+    path = cm.conversation_path("craft_group_a", groups)
+    with path.open("a", encoding="utf-8") as handle:  # a line saved before tags were stripped
+        handle.write('{"at": "2026-11-17T21:31:59+00:00", "speaker": "assistant", "text": "<speak>Go on.</speak>"}\n')
+
+    assert [line.text for line in cm.read_lines("craft_group_a", groups)] == ["I am listening!", "Go on."]
+    assert "<speak>" not in cm.format_conversations_for_prompt("craft_group_a", groups)
+    assert cm.strip_markup("3 < 5 and I <3 yarn") == "3 < 5 and I <3 yarn"
+
+
 def test_only_the_most_recent_conversation_fits_in_the_instructions(groups: Path) -> None:
     """Long histories are cut from the oldest end."""
     for i in range(200):

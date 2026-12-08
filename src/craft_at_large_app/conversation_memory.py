@@ -9,6 +9,7 @@ remembered and can clear it. CRAFT_REMEMBER_CONVERSATIONS=0 turns this off.
 
 from __future__ import annotations
 import os
+import re
 import json
 import logging
 import threading
@@ -28,6 +29,14 @@ KEEP_LINES = 1000  # older lines are dropped from the file
 MAX_LINE_CHARS = 1000
 SPEAKERS = {"user": "Someone in the circle", "assistant": "You"}
 _LOCK = threading.Lock()
+# Markup the model sometimes wraps its replies in, like SSML's <speak>...</speak>. It is never meant to
+# be said, and left in memory the model copies it into later replies.
+_MARKUP_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>")
+
+
+def strip_markup(text: str) -> str:
+    """Remove markup tags such as ``<speak>`` from a line of speech and tidy the spacing."""
+    return " ".join(_MARKUP_TAG.sub(" ", text or "").split())
 
 
 @dataclass
@@ -65,7 +74,9 @@ def read_lines(group_id: str, instance_path: str | Path | None) -> list[Line]:
     for row in raw.splitlines():
         try:
             item = json.loads(row)
-            lines.append(Line(at=str(item["at"]), speaker=str(item["speaker"]), text=str(item["text"])))
+            text = strip_markup(str(item["text"]))
+            if text:
+                lines.append(Line(at=str(item["at"]), speaker=str(item["speaker"]), text=text))
         except (ValueError, KeyError, TypeError):
             continue
     return lines
@@ -73,7 +84,7 @@ def read_lines(group_id: str, instance_path: str | Path | None) -> list[Line]:
 
 def add_line(group_id: str | None, instance_path: str | Path | None, role: str, text: str) -> None:
     """Remember one finished line of speech for the group on the robot."""
-    text = " ".join((text or "").split())[:MAX_LINE_CHARS]
+    text = strip_markup(text)[:MAX_LINE_CHARS]
     if not enabled() or not group_id or group_id not in list_group_ids() or not text or role not in SPEAKERS:
         return
     path = conversation_path(group_id, instance_path)

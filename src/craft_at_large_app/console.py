@@ -118,6 +118,17 @@ CONVERSATION_HISTORY_LIMIT = 200  # events, about 100 exchanges
 PLAYBACK_LEAD_SECONDS = 0.1  # paced chunks reach the SDK this far ahead of their slot
 
 
+
+RATE_LIMIT_MAX_DELAY_SECONDS = 120.0
+
+
+def is_rate_limited(error: BaseException) -> bool:
+    """Whether a startup error is the voice server's 429 Too Many Requests."""
+    response = getattr(error, "response", None)
+    if getattr(response, "status_code", None) == 429:
+        return True
+    return "429" in str(error)
+
 class LocalStream:
     """LocalStream using Reachy Mini's recorder/player."""
 
@@ -825,13 +836,23 @@ class LocalStream:
                 raise
             except Exception as e:
                 self._set_backend_connection_state("disconnected", e)
-                logger.warning(
-                    "Backend failed to start: %s. Settings UI remains available; retrying in %.1f seconds.",
-                    e,
-                    self._backend_retry_delay,
-                    exc_info=logger.isEnabledFor(logging.DEBUG),
-                )
+                if is_rate_limited(e):
+                    # The voice server is turning us away: wait longer each time instead of asking every 5 seconds.
+                    self._backend_retry_delay = min(self._backend_retry_delay * 2, RATE_LIMIT_MAX_DELAY_SECONDS)
+                    logger.warning(
+                        "The voice server is busy (too many requests). Waiting %.0f seconds before trying again.",
+                        self._backend_retry_delay,
+                    )
+                else:
+                    self._backend_retry_delay = BACKEND_RETRY_DELAY_SECONDS
+                    logger.warning(
+                        "Backend failed to start: %s. Settings UI remains available; retrying in %.1f seconds.",
+                        e,
+                        self._backend_retry_delay,
+                        exc_info=logger.isEnabledFor(logging.DEBUG),
+                    )
             else:
+                self._backend_retry_delay = BACKEND_RETRY_DELAY_SECONDS
                 if self._stop_event.is_set():
                     return
                 self._set_backend_connection_state("disconnected")

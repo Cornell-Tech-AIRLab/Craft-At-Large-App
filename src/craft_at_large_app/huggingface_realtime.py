@@ -29,6 +29,7 @@ from openai.types.realtime import (
 from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 from openai.types.realtime.realtime_audio_input_turn_detection_param import ServerVad
 
+from craft_at_large_app.conversation_memory import strip_markup
 from craft_at_large_app.tools import core_tools
 from craft_at_large_app.config import (
     HF_LOCAL_CONNECTION_MODE,
@@ -1102,10 +1103,11 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                             continue
                         self._mark_activity("assistant_transcript_done")
                         logger.debug(f"Assistant transcript: {event.transcript}")
+                        assistant_text = strip_markup(event.transcript or "")
                         await self.output_queue.put(
-                            AdditionalOutputs({"role": "assistant", "content": event.transcript})
+                            AdditionalOutputs({"role": "assistant", "content": assistant_text})
                         )
-                        self._emit_transcript("assistant", event.transcript or "", True)
+                        self._emit_transcript("assistant", assistant_text, True)
 
                     # Handle audio delta
                     if event.type == "response.output_audio.delta":
